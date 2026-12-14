@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>色鍵去背 Chroma Key Matte</title>
+<style>
+:root{--bg:#0c1410;--card:#15221a;--card2:#1a2b20;--ink:#eef7f0;--mut:#9db8a6;--acc:#3ddc74;--acc2:#ffb347;--line:#2a4232}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#1d3a28,var(--bg));color:var(--ink)}
+header{padding:22px 18px 8px;max-width:1180px;margin:auto}
+h1{margin:0;font-size:clamp(24px,5vw,40px);letter-spacing:.02em}h1 span{color:var(--acc)}
+.sub{color:var(--mut);line-height:1.65;max-width:820px}
+main{max-width:1180px;margin:auto;padding:12px 18px 28px;display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:920px){main{grid-template-columns:320px 1fr}}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.card h2{margin:0 0 12px;font-size:17px}
+label{display:block;font-size:13px;color:var(--mut);margin:13px 0 5px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+select,button{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0f1c14;color:var(--ink);font-size:14px}
+.btnrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#06230f;font-weight:700;border-color:var(--acc)}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.seg button{padding:8px 2px;font-size:13px}.seg button.on{background:var(--acc);color:#06230f;font-weight:700}
+.views{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:640px){.views{grid-template-columns:1fr 1fr}.views .wide{grid-column:1/-1}}
+figure{margin:0}figcaption{font-size:13px;color:var(--mut);margin:0 0 6px;display:flex;justify-content:space-between}
+canvas{width:100%;height:auto;display:block;border-radius:12px;border:1px solid var(--line);background:#000;image-rendering:auto}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.stat{background:#0f1c14;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+.stat b{display:block;font-size:19px;color:var(--acc);font-variant-numeric:tabular-nums}.stat span{font-size:11px;color:var(--mut)}
+.note{font-size:13px;color:var(--mut);line-height:1.7}.note code{color:var(--acc2)}
+footer{max-width:1180px;margin:auto;padding:0 18px 30px;color:var(--mut);font-size:12.5px;line-height:1.7}
+</style>
+</head>
+<body>
+<header>
+<h1>色鍵去背 <span>Chroma Key Matte</span></h1>
+<p class="sub">在程序化生成的綠幕畫面上實作真正的色彩差異鍵控（color-difference keying）：由綠色超出量推估每像素的 alpha，配合溢色抑制（spill suppression）與邊緣收縮／羽化（choke / feather）。髮絲與揮手動態模糊的半透明邊緣，正是天真門檻法最容易破功的地方——試著把黑切／白切拉壞，再修回來。</p>
+</header>
+<main>
+<section class="card">
+<h2>🎛️ 鍵控參數</h2>
+<label>顯示模式</label>
+<div class="seg" id="modeSeg">
+<button data-mode="comp" class="on">合成</button><button data-mode="matte">遮罩</button><button data-mode="fg">去背前景</button>
+</div>
+<label>Key 增益 gain <b id="vGain">1.00</b></label>
+<input type="range" id="gain" min="0.4" max="2" step="0.01" value="1">
+<label>黑切 clip black <b id="vClipB">0.05</b></label>
+<input type="range" id="clipB" min="0" max="0.6" step="0.01" value="0.05">
+<label>白切 clip white <b id="vClipW">0.95</b></label>
+<input type="range" id="clipW" min="0.4" max="1" step="0.01" value="0.95">
+<label>溢色抑制 spill <b id="vSpill">0.85</b></label>
+<input type="range" id="spill" min="0" max="1" step="0.01" value="0.85">
+<label>邊緣收縮 choke <b id="vChoke">0.10</b></label>
+<input type="range" id="choke" min="0" max="0.6" step="0.01" value="0.1">
+<label>邊緣羽化 feather（px） <b id="vFeather">1</b></label>
+<input type="range" id="feather" min="0" max="4" step="1" value="1">
+<label>合成背景</label>
+<select id="bgSel">
+<option value="sunset">🌅 日落山景</option><option value="city">🌃 夜晚城市</option><option value="checker">♟️ 棋盤格（檢查邊緣）</option>
+</select>
+<div class="btnrow">
+<button id="animBtn">▶ 播放動畫</button>
+<button id="resetBtn">↺ 重設參數</button>
+</div>
+<button class="primary" id="presetBtn" style="margin-top:8px">✨ 一鍵最佳化（髮絲友善）</button>
+<div class="stats">
+<div class="stat"><b id="stCover">–</b><span>前景覆蓋率</span></div>
+<div class="stat"><b id="stEdge">–</b><span>半透明邊緣 px</span></div>
+<div class="stat"><b id="stSpill">–</b><span>平均溢色修正</span></div>
+</div>
+<p class="note">原理：<code>α = 1 − [(G − max(R,B)) / G] / 0.75 × gain</code>（亮度不變，綠幕暗角也能去乾淨），再以黑切／白切重映射。純綠 α≈0、膚色 α≈1，髮絲與動態模糊的混合像素自然得到中間 α。溢色抑制把前景像素多餘的綠壓回 <code>max(R,B)</code> 附近，避免綠邊。</p>
+</section>
+<section class="card">
+<h2>🖼️ 畫面</h2>
+<div class="views">
+<figure class="wide"><figcaption><span id="mainCap">合成結果（前景 × α + 背景 × (1−α)）</span><span>320×240</span></figcaption><canvas id="cvMain" width="320" height="240"></canvas></figure>
+<figure><figcaption><span>原始綠幕（程序化生成）</span></figcaption><canvas id="cvSrc" width="320" height="240"></canvas></figure>
+<figure><figcaption><span>Alpha 遮罩</span></figcaption><canvas id="cvMatte" width="320" height="240"></canvas></figure>
+</div>
+<p class="note">人物由像素程序生成：膚色臉龐、逐根髮絲（細線條帶半透明邊）、揮動的手臂以多重曝光疊出動態模糊、綠幕本身帶漸層與雜訊。這些半透明混合像素就是鍵控品質的試金石。</p>
+</section>
+</main>
+<footer>免責聲明：非營利教育用途，教學示意，合成示範影像。本頁所有畫面皆由程式即時生成，未使用任何真實人物影像；鍵控參數僅供學習色彩差異鍵控、溢色抑制與邊緣修整之原理。</footer>
+<script>
+(function(){
+"use strict";
+var W=320,H=240;
+var state={mode:"comp",bg:"sunset",anim:false,t:0,
+  params:{gain:1,clipB:0.05,clipW:0.95,spill:0.85,choke:0.1,feather:1}};
+function clamp(x,a,b){return x<a?a:(x>b?b:x);}
+/* ---------- core keying math (pure, headless-testable) ---------- */
+function keyAlpha(r,g,b,p){
+  p=p||state.params;
+  // brightness-invariant green dominance: uneven screen lighting (vignette)
+  // keeps the same ratio, so dark corners key out like the bright centre.
+  // Reference screen colour (28,205,52) has dominance (205-52)/205 ≈ 0.75.
+  var dominance=(g-Math.max(r,b))/Math.max(g,32);
+  var keyDom=p.keyDominance==null?0.75:p.keyDominance;
+  var a=1-(dominance/keyDom)*(p.gain==null?1:p.gain);
+  var cb=p.clipB==null?0:p.clipB, cw=p.clipW==null?1:p.clipW;
+  if(cw<=cb)cw=cb+0.001;
+  return clamp((a-cb)/(cw-cb),0,1);
+}
+function despillPixel(r,g,b,strength){
+  var s=strength==null?state.params.spill:strength;
+  var cap=Math.max(r,b);
+  var excess=Math.max(0,g-cap);
+  return [r, Math.round(g-s*excess), b];      // pull green back toward cap
+}
+function refineMatte(alpha,w,h,choke,feather){
+  var out=new Float32Array(w*h),i,x,y;
+  var c=choke||0;
+  for(i=0;i<w*h;i++){ // choke: remap alpha curve, eats fringes
+    var a=alpha[i];
+    out[i]=c>0?clamp((a-c)/(1-c),0,1):a;
+  }
+  var passes=feather|0;
+  for(var pass=0;pass<passes;pass++){ // 3x3 box blur = feather
+    var src=out; out=new Float32Array(w*h);
+    for(y=0;y<h;y++)for(x=0;x<w;x++){
+      var sum=0,n=0;
+      for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){
+        var xx=x+dx,yy=y+dy;
+        if(xx>=0&&xx<w&&yy>=0&&yy<h){sum+=src[yy*w+xx];n++;}
+      }
+      out[y*w+x]=sum/n;
+    }
+  }
+  return out;
+}
+function compositeOver(fg,bg,alpha,w,h){
+  var out=new Uint8ClampedArray(w*h*4);
+  for(var i=0;i<w*h;i++){
+    var a=alpha[i],o=i*4;
+    out[o]=fg[o]*a+bg[o]*(1-a);
+    out[o+1]=fg[o+1]*a+bg[o+1]*(1-a);
+    out[o+2]=fg[o+2]*a+bg[o+2]*(1-a);
+    out[o+3]=255;
+  }
+  return out;
+}
+/* ---------- procedural green-screen scene ---------- */
+function mulberry(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;var t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function generateScene(t,w,h){
+  w=w||W;h=h||H;t=t||0;
+  var data=new Uint8ClampedArray(w*h*4);
+  var rnd=mulberry(1234);
+  var noise=new Float32Array(w*h);
+  for(var i=0;i<w*h;i++)noise[i]=rnd();
+  var cx=w*0.5, bob=Math.sin(t*2)*3, sway=Math.sin(t*1.7)*4;
+  var headY=h*0.38+bob, headR=w*0.115;
+  var armAng=-0.7+Math.sin(t*3.2)*0.55;        // waving arm
+  function blend(x,y,r,g,b,a){
+    if(x<0||x>=w||y<0||y>=h)return;
+    var o=(y*w+x)*4;
+    data[o]=data[o]*(1-a)+r*a;data[o+1]=data[o+1]*(1-a)+g*a;data[o+2]=data[o+2]*(1-a)+b*a;data[o+3]=255;
+  }
+  var x,y;
+  for(y=0;y<h;y++)for(x=0;x<w;x++){ // green screen: gradient + vignette + noise
+    var v=1-0.35*Math.pow(Math.abs(x/w-0.5)*2,2)-0.15*(y/h);
+    var o=(y*w+x)*4,n=(noise[y*w+x]-0.5)*14;
+    data[o]=28*v+n;data[o+1]=205*v+n;data[o+2]=52*v+n;data[o+3]=255;
+  }
+  // torso (shirt) with soft edge
+  for(y=0;y<h;y++)for(x=0;x<w;x++){
+    var ty=(y-(headY+headR*0.75))/(h*0.62);
+    if(ty<0||ty>1)continue;
+    var half=w*(0.13+0.10*ty), d=Math.abs(x-cx)-half;
+    var a=clamp(0.5-d/2.5,0,1);
+    if(a>0)blend(x,y,196,64,58,a);            // red shirt (green-poor)
+  }
+  // waving arm, drawn 5x at neighbouring angles = motion blur
+  for(var k=-2;k<=2;k++){
+    var ang=armAng+k*0.09, sx=cx+w*0.15, sy=headY+headR*1.15;
+    var ex=sx+Math.cos(ang)*w*0.30, ey=sy+Math.sin(ang)*w*0.30;
+    for(var s=0;s<=40;s++){
+      var px=Math.round(sx+(ex-sx)*s/40), py=Math.round(sy+(ey-sy)*s/40);
+      var rad=s>34?9:7;
+      for(var dy=-rad;dy<=rad;dy++)for(var dx=-rad;dx<=rad;dx++){
+        var dd=Math.sqrt(dx*dx+dy*dy);
+        var aa=clamp(0.5-(dd-rad)/2,0,1)*0.34;
+        if(aa>0)blend(px+dx,py+dy,222,178,148,aa); // skin, semi-transparent
+      }
+    }
+  }
+  // resting arm
+  for(var s2=0;s2<=34;s2++){
+    var qx=Math.round(cx-w*0.15-s2*0.7), qy=Math.round(headY+headR*1.15+s2*2.1);
+    for(var dy2=-7;dy2<=7;dy2++)for(var dx2=-7;dx2<=7;dx2++){
+      var d2=Math.sqrt(dx2*dx2+dy2*dy2),a2=clamp(0.5-(d2-7)/2,0,1);
+      if(a2>0)blend(qx+dx2,qy+dy2,222,178,148,a2);
+    }
+  }
+  // head (skin) soft edge
+  for(y=0;y<h;y++)for(x=0;x<w;x++){
+    var hd=Math.sqrt(Math.pow((x-cx)/headR,2)+Math.pow((y-headY)/(headR*1.18),2));
+    var ha=clamp(0.5-(hd-1)*headR/2.5,0,1);
+    if(ha>0)blend(x,y,226,182,150,ha);
+  }
+  // eyes / mouth
+  function disc(ex2,ey2,r,col){for(var yy=-r;yy<=r;yy++)for(var xx=-r;xx<=r;xx++)if(xx*xx+yy*yy<=r*r)blend(Math.round(ex2+xx),Math.round(ey2+yy),col[0],col[1],col[2],0.92);}
+  disc(cx-headR*0.36,headY-headR*0.08,3,[40,32,28]);
+  disc(cx+headR*0.36,headY-headR*0.08,3,[40,32,28]);
+  for(var mx=-8;mx<=8;mx++)blend(Math.round(cx+mx),Math.round(headY+headR*0.42+Math.abs(mx)*0.12),170,90,84,0.9);
+  // hair: cap + individual strands hanging past shoulders (semi-transparent tips)
+  for(y=0;y<h;y++)for(x=0;x<w;x++){
+    var hd2=Math.sqrt(Math.pow((x-cx)/(headR*1.06),2)+Math.pow((y-headY+headR*0.22)/(headR*1.24),2));
+    if(y<headY+headR*0.05){
+      var ha2=clamp(0.5-(hd2-1)*headR/2,0,1);
+      if(ha2>0)blend(x,y,52,36,26,ha2);
+    }
+  }
+  var rnd2=mulberry(77);
+  for(var strand=0;strand<130;strand++){
+    var side=strand%2?1:-1;
+    var startX=cx+side*headR*(0.55+rnd2()*0.5), startY=headY-headR*(0.4+rnd2()*0.5);
+    var len=headR*(1.5+rnd2()*1.3), phase=rnd2()*6.28;
+    for(var st=0;st<len;st++){
+      var fx=startX+side*st*0.16+Math.sin(st*0.14+phase+t*2)*2.2+sway*(st/len)*0.4;
+      var fy=startY+st;
+      var tip=1-st/len;                        // tips fade -> alpha<1
+      blend(Math.round(fx),Math.round(fy),58,40,28,0.25+0.65*tip);
+      blend(Math.round(fx)+1,Math.round(fy),58,40,28,(0.25+0.65*tip)*0.45);
+    }
+  }
+  return {data:data,width:w,height:h};
+}
+function generateBackground(kind,w,h){
+  w=w||W;h=h||H;
+  var data=new Uint8ClampedArray(w*h*4),x,y,o;
+  var rnd=mulberry(99),stars=[];
+  for(var i=0;i<140;i++)stars.push([rnd()*w,rnd()*h*0.6]);
+  for(y=0;y<h;y++)for(x=0;x<w;x++){
+    o=(y*w+x)*4;var r,g,b;
+    if(kind==="checker"){
+      var c=((x>>4)+(y>>4))%2;r=g=b=c?205:70;
+    }else if(kind==="city"){
+      var sky=y/h;r=14+30*(1-sky);g=18+22*(1-sky);b=44+50*(1-sky);
+      var bw=34,bx=Math.floor(x/bw),bh=h*(0.35+0.4*Math.abs(Math.sin(bx*2.7)));
+      if(y>h-bh){r=22;g=24;b=38;
+        if((x%7===2)&&(y%9===3)&&Math.sin(bx*13+x+y)>0){r=255;g=205;b=110;}}
+    }else{ // sunset
+      var t2=y/h;
+      r=255-120*t2;g=150-95*t2;b=90+60*t2;
+      var sd=Math.sqrt(Math.pow(x-w*0.72,2)+Math.pow(y-h*0.34,2));
+      if(sd<26){r=255;g=226;b=160;}
+      var ridge=h*0.62+Math.sin(x*0.021)*16+Math.sin(x*0.007+2)*22;
+      if(y>ridge){var m=clamp((y-ridge)/(h*0.3),0,1);r=74-34*m;g=52-22*m;b=88-30*m;}
+      var ridge2=h*0.8+Math.sin(x*0.03+5)*10;
+      if(y>ridge2){r=34;g=30;b=48;}
+    }
+    data[o]=r;data[o+1]=g;data[o+2]=b;data[o+3]=255;
+  }
+  if(kind==="city")for(var s=0;s<stars.length;s++){
+    o=(Math.floor(stars[s][1])*w+Math.floor(stars[s][0]))*4;
+    data[o]=235;data[o+1]=240;data[o+2]=255;
+  }
+  return {data:data,width:w,height:h};
+}
+/* ---------- full pipeline ---------- */
+function processFrame(scene,p){
+  p=p||state.params;
+  var w=scene.width,h=scene.height,n=w*h;
+  var raw=new Float32Array(n),fg=new Uint8ClampedArray(n*4);
+  var spillSum=0,spillN=0;
+  for(var i=0;i<n;i++){
+    var o=i*4,r=scene.data[o],g=scene.data[o+1],b=scene.data[o+2];
+    raw[i]=keyAlpha(r,g,b,p);
+    var d=despillPixel(r,g,b,p.spill);
+    if(raw[i]>0.02&&raw[i]<0.98){spillSum+=g-d[1];spillN++;}
+    fg[o]=d[0];fg[o+1]=d[1];fg[o+2]=d[2];fg[o+3]=255;
+  }
+  var alpha=refineMatte(raw,w,h,p.choke,p.feather);
+  var cover=0,edge=0;
+  for(var j=0;j<n;j++){cover+=alpha[j];if(alpha[j]>0.05&&alpha[j]<0.95)edge++;}
+  return {fg:fg,alpha:alpha,rawAlpha:raw,coverage:cover/n,edgePixels:edge,
+          meanSpill:spillN?spillSum/spillN:0,width:w,height:h};
+}
+/* ---------- UI ---------- */
+function $(id){return document.getElementById(id);}
+function draw(canvas,data,w,h){
+  if(!canvas)return;
+  var ctx=null;try{ctx=canvas.getContext("2d");}catch(e){}
+  if(!ctx||typeof ImageData==="undefined")return;
+  var img=new ImageData(new Uint8ClampedArray(data),w,h);
+  ctx.putImageData(img,0,0);
+}
+function render(){
+  var scene=generateScene(state.t,W,H);
+  var res=processFrame(scene,state.params);
+  var bg=generateBackground(state.bg,W,H);
+  var matte=new Uint8ClampedArray(W*H*4);
+  for(var i=0;i<W*H;i++){var v=res.alpha[i]*255,o=i*4;matte[o]=v;matte[o+1]=v;matte[o+2]=v;matte[o+3]=255;}
+  var main;
+  if(state.mode==="matte"){main=matte;$("mainCap").textContent="Alpha 遮罩（白＝前景）";}
+  else if(state.mode==="fg"){
+    main=new Uint8ClampedArray(W*H*4);
+    var chk=generateBackground("checker",W,H).data;
+    main=compositeOver(res.fg,chk,res.alpha,W,H);
+    $("mainCap").textContent="去背前景（棋盤格底，檢查髮絲與綠邊）";
+  }else{
+    main=compositeOver(res.fg,bg.data,res.alpha,W,H);
+    $("mainCap").textContent="合成結果（前景 × α + 背景 × (1−α)）";
+  }
+  draw($("cvMain"),main,W,H);
+  draw($("cvSrc"),scene.data,W,H);
+  draw($("cvMatte"),matte,W,H);
+  $("stCover").textContent=(res.coverage*100).toFixed(1)+"%";
+  $("stEdge").textContent=res.edgePixels;
+  $("stSpill").textContent=res.meanSpill.toFixed(1);
+  state.last=res;
+}
+function bindSlider(id,key,label,fmt){
+  var el=$(id);if(!el)return;
+  el.addEventListener("input",function(){
+    state.params[key]=parseFloat(el.value);
+    $(label).textContent=fmt(state.params[key]);
+    render();
+  });
+}
+var rafId=null,lastTs=0;
+function loop(ts){
+  if(!state.anim){rafId=null;return;}
+  if(ts-lastTs>50){lastTs=ts;state.t+=0.05;render();}
+  rafId=requestAnimationFrame(loop);
+}
+function init(){
+  bindSlider("gain","gain","vGain",function(v){return v.toFixed(2);});
+  bindSlider("clipB","clipB","vClipB",function(v){return v.toFixed(2);});
+  bindSlider("clipW","clipW","vClipW",function(v){return v.toFixed(2);});
+  bindSlider("spill","spill","vSpill",function(v){return v.toFixed(2);});
+  bindSlider("choke","choke","vChoke",function(v){return v.toFixed(2);});
+  bindSlider("feather","feather","vFeather",function(v){return String(v|0);});
+  var seg=$("modeSeg");
+  if(seg)seg.addEventListener("click",function(e){
+    var btn=e.target.closest?e.target.closest("button"):null;if(!btn)return;
+    state.mode=btn.getAttribute("data-mode");
+    var btns=seg.querySelectorAll("button");
+    for(var i=0;i<btns.length;i++)btns[i].classList.toggle("on",btns[i]===btn);
+    render();
+  });
+  var bgSel=$("bgSel");
+  if(bgSel)bgSel.addEventListener("change",function(){state.bg=bgSel.value;render();});
+  var animBtn=$("animBtn");
+  if(animBtn)animBtn.addEventListener("click",function(){
+    state.anim=!state.anim;
+    animBtn.textContent=state.anim?"⏸ 暫停動畫":"▶ 播放動畫";
+    if(state.anim&&typeof requestAnimationFrame==="function"&&rafId===null)rafId=requestAnimationFrame(loop);
+  });
+  var resetBtn=$("resetBtn");
+  if(resetBtn)resetBtn.addEventListener("click",function(){setParams({gain:1,clipB:0.05,clipW:0.95,spill:0.85,choke:0.1,feather:1});});
+  var presetBtn=$("presetBtn");
+  if(presetBtn)presetBtn.addEventListener("click",function(){setParams({gain:1.08,clipB:0.02,clipW:0.9,spill:0.95,choke:0.04,feather:1});});
+  render();
+}
+function setParams(p){
+  state.params=p;
+  var map={gain:["gain","vGain",2],clipB:["clipB","vClipB",2],clipW:["clipW","vClipW",2],
+           spill:["spill","vSpill",2],choke:["choke","vChoke",2],feather:["feather","vFeather",0]};
+  for(var k in map){
+    var el=$(map[k][0]),lab=$(map[k][1]);
+    if(el)el.value=p[k];
+    if(lab)lab.textContent=Number(p[k]).toFixed(map[k][2]);
+  }
+  render();
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
+window.__app={keyAlpha:keyAlpha,despillPixel:despillPixel,refineMatte:refineMatte,
+  compositeOver:compositeOver,generateScene:generateScene,generateBackground:generateBackground,
+  processFrame:processFrame,state:state,render:render};
+})();
+</script>
+</body>
+</html>
